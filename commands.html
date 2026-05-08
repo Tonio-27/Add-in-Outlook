@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8"/>
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge"/>
+  <title>Commandes — Suivi Réponses Mails</title>
+  <!--
+    Ce fichier est requis par le manifeste pour les boutons de type
+    "ExecuteFunction" dans le ruban Outlook (FunctionFile).
+    Il ne s'affiche pas ; il exécute les fonctions en arrière-plan.
+  -->
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js" type="text/javascript"></script>
+  <script>
+    'use strict';
+
+    // Stockage partagé avec taskpane.js
+    const STORAGE_KEY = 'mauron_reply_tracker_v1';
+
+    function getStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : { tracked: {}, done: {}, snoozed: {} };
+      } catch { return { tracked: {}, done: {}, snoozed: {} }; }
+    }
+
+    function saveStorage(data) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+
+    // Mots-clés pour la détection (miroir de taskpane.js)
+    const ALL_KEYWORDS = [
+      'peux-tu', 'pourriez-vous', 'pouvez-vous', 'pourrais-tu', 'pourrait-on',
+      "j'aimerais", "j'aurais besoin", 'besoin de', 'demande de', 'merci de',
+      "s'il vous plaît", 'svp', 'stp', 'devis', 'confirmation', 'confirmer',
+      'urgent', 'urgence', 'rapidement', 'question', 'clarifier', 'préciser',
+    ];
+
+    function detectKeyword(text) {
+      const t = text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      if (t.includes('?')) return 'question_mark';
+      for (const kw of ALL_KEYWORDS) {
+        if (t.includes(kw.normalize('NFD').replace(/[̀-ͯ]/g, ''))) return 'keyword';
+      }
+      return 'manual';
+    }
+
+    // ---- Fonction appelée par le bouton ruban "📬 Réponse requise" ----
+    function markNeedsReply(event) {
+      const item = Office.context.mailbox?.item;
+      if (!item) {
+        event.completed();
+        return;
+      }
+
+      const from    = item.from?.displayName || item.from?.emailAddress || 'Inconnu';
+      const subject = item.subject || '(sans objet)';
+      const emailId = item.itemId || `manual_${Date.now()}`;
+      const date    = item.dateTimeCreated?.toISOString() || new Date().toISOString();
+
+      item.body.getAsync('text', {}, result => {
+        const preview = result.status === 'succeeded'
+          ? result.value.slice(0, 200) : '';
+
+        const keyword = detectKeyword(subject + ' ' + preview);
+
+        const store = getStorage();
+        store.tracked[emailId] = {
+          id:           emailId,
+          from,
+          subject,
+          preview,
+          receivedDate: date,
+          keyword,
+          trackedAt:    new Date().toISOString(),
+        };
+        // Retirer des "done" si re-marqué
+        delete store.done[emailId];
+        delete store.snoozed[emailId];
+        saveStorage(store);
+
+        // Notifier l'utilisateur via notification Outlook
+        Office.context.mailbox.item.notificationMessages.addAsync('reply_tracked', {
+          type:    'informationalMessage',
+          message: `📬 "${subject}" — ajouté au suivi des réponses`,
+          icon:    'icon-16',
+          persistent: false,
+        }, () => event.completed());
+      });
+    }
+
+    // Enregistrer la fonction auprès d'Office.js
+    Office.onReady(() => {
+      Office.actions.associate('markNeedsReply', markNeedsReply);
+    });
+  </script>
+</head>
+<body>
+  <!-- Pas de contenu visible — fichier de commandes uniquement -->
+</body>
+</html>
